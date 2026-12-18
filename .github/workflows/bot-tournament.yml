@@ -1,0 +1,49 @@
+name: Forecast tournament questions
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Tournament questions stay open for 3 hours, so an hourly run catches each
+    # one at least twice even if GitHub delays a scheduled run.
+    - cron: "17 * * * *"
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  forecast:
+    # Nothing runs on the schedule until the repository variable BOT_ENABLED is "true".
+    if: github.event_name == 'workflow_dispatch' || vars.BOT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.11.32"
+          enable-cache: true
+          cache-dependency-glob: bot/uv.lock
+      - run: uv sync --locked --no-dev
+      # Quiet logs and no uploaded reports, because in a public repo both would show live
+      # forecasts while the questions are still open. The reasoning is in the Metaculus comments.
+      - run: uv run --locked --no-dev python -m orgcast_bot --mode tournament --quiet
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
+          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+          ASKNEWS_API_KEY: ${{ secrets.ASKNEWS_API_KEY }}
+          BOT_MODEL: ${{ vars.BOT_MODEL }}
+          BOT_RESEARCH_MODEL: ${{ vars.BOT_RESEARCH_MODEL }}
+          BOT_SAMPLES: ${{ vars.BOT_SAMPLES }}
+          BOT_TOURNAMENTS: ${{ vars.BOT_TOURNAMENTS }}

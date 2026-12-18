@@ -1,0 +1,70 @@
+name: Test the bot
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Post the forecasts to the bot testing area on Metaculus
+        type: boolean
+        default: false
+  push:
+    paths: ["bot/**", ".github/workflows/bot-*.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.11.32"
+          enable-cache: true
+          cache-dependency-glob: bot/uv.lock
+      - run: uv sync --locked
+      - run: uv run --locked pytest -q
+
+  testing-area:
+    if: github.event_name == 'workflow_dispatch'
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.11.32"
+          enable-cache: true
+          cache-dependency-glob: bot/uv.lock
+      - run: uv sync --locked --no-dev
+      - run: uv run --locked --no-dev python -m orgcast_bot --mode test --reports reports ${{ inputs.publish && ' ' || '--dry-run' }}
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
+          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+          ASKNEWS_API_KEY: ${{ secrets.ASKNEWS_API_KEY }}
+          BOT_MODEL: ${{ vars.BOT_MODEL }}
+          BOT_RESEARCH_MODEL: ${{ vars.BOT_RESEARCH_MODEL }}
+          BOT_SAMPLES: ${{ vars.BOT_SAMPLES }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: test-reports-${{ github.run_id }}
+          path: bot/reports
+          if-no-files-found: ignore
+          retention-days: 30
