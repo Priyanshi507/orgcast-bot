@@ -48,7 +48,7 @@ forecast per question is allowed.
 | `METACULUS_TOKEN` | yes | the bot account's token |
 | `OPENROUTER_API_KEY` | yes | runs the model calls (free models need no card) |
 | `ASKNEWS_API_KEY`, or `ASKNEWS_CLIENT_ID` and `ASKNEWS_SECRET` | no | news search; without them the bot searches through OpenRouter |
-| `BOT_MODEL` | no | default `openrouter/anthropic/claude-opus-5.5` |
+| `BOT_MODEL` | no | default `openrouter/anthropic/claude-opus-5.5`; a comma-separated list adds backup models |
 | `BOT_RESEARCH_MODEL` | no | default `openrouter/anthropic/claude-sonnet-5.5:online`, or `BOT_MODEL` itself when that is a free model |
 | `BOT_SAMPLES` | no | independent forecasts per question, default 3 |
 | `BOT_TOURNAMENTS` | no | comma-separated tournament ids, for a new season before forecasting-tools is updated |
@@ -65,7 +65,17 @@ Between credit rounds the bot can run on a free OpenRouter model, for example
 free requests a day at 20 a minute, and each question takes one request per sample plus
 one for research, so `BOT_SAMPLES=2` keeps a normal day of tournament questions inside the
 limit. Calls to a free model go one at a time, with extra retries, because parallel calls
-trip its shared upstream rate limit. A free model never falls back to the paid search
-model: without AskNews it researches from its own knowledge and is told not to invent
-recent news. AskNews gives registered Metaculus bot makers free news search, which is the
-better research source.
+trip its shared upstream rate limit.
+
+A popular free model is often busy for long stretches, so `BOT_MODEL` can list more than
+one, for example
+`openrouter/z-ai/glm-5.3:free,openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`. A call
+that fails on one model moves to the next, and each sample starts on the next model in
+turn, so one question's samples come from different vendors. Before forecasting, a run on
+free models reads how many free requests are left today and stops early at zero instead of
+failing every question. Each free model comes with its provider's own terms; NVIDIA's free
+endpoint, for example, logs requests, which here only ever hold public Metaculus questions.
+
+A free model never falls back to the paid search model: without AskNews it researches from
+its own knowledge and is told not to invent recent news. AskNews gives registered Metaculus
+bot makers free news search, which is the better research source.

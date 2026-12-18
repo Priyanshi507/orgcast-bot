@@ -1,4 +1,5 @@
 import asyncio
+import os
 
 import pytest
 from forecasting_tools import BinaryQuestion, MultipleChoiceQuestion, NumericQuestion
@@ -36,6 +37,7 @@ def make_bot(llm):
     bot = OrgCastBot(predictions_per_research_report=3, publish_reports_to_metaculus=False,
                      enable_summarize_research=False)
     bot.get_llm = lambda purpose="default", guarantee_type=None: llm if purpose == "default" else None
+    bot._model_pool = [llm]
     return bot
 
 
@@ -134,3 +136,55 @@ def test_free_model_gets_one_call_at_a_time_and_more_tries():
     assert len(llm.prompts) == 9
     assert llm.most_at_once == 1
     assert _llm("openrouter/z-ai/glm-5.3:free").allowed_tries > _llm(DEFAULT_MODEL).allowed_tries
+
+
+class BusyLlm(FakeLlm):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+    async def invoke(self, prompt, system_prompt=None):
+        self.prompts.append(prompt)
+        raise RuntimeError(f"{self.model} is temporarily rate-limited upstream")
+
+
+class NamedLlm(FakeLlm):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+
+def test_busy_model_hands_over_to_the_backup():
+    busy, backup = BusyLlm("openrouter/z-ai/glm-5.3:free"), NamedLlm("openrouter/nvidia/nemotron:free")
+    bot = make_bot(busy)
+    bot._model_pool = [busy, backup]
+    report = run(bot, BinaryQuestion(question_text="Will it rain?", page_url="https://example.org/1"))
+    assert len(backup.prompts) == 3
+    assert 0.2 < report.prediction < 0.35
+
+
+def test_samples_take_turns_across_models():
+    first, second = NamedLlm("openrouter/a:free"), NamedLlm("openrouter/b:free")
+    bot = make_bot(first)
+    bot._model_pool = [first, second]
+    run(bot, BinaryQuestion(question_text="Will it rain?", page_url="https://example.org/1"))
+    assert (len(first.prompts), len(second.prompts)) == (2, 1)
+
+
+def test_every_model_busy_fails_the_question_with_both_reasons():
+    first, second = BusyLlm("openrouter/a:free"), BusyLlm("openrouter/b:free")
+    bot = make_bot(first)
+    bot._model_pool = [first, second]
+    with pytest.raises(Exception, match="Every model failed"):
+        asyncio.run(bot._invoke("prompt", bot._models()))
+
+
+def test_bot_model_can_list_backups(monkeypatch):
+    from orgcast_bot.bot import model_list
+
+    monkeypatch.setenv("BOT_MODEL", " openrouter/a:free , openrouter/b:free ")
+    assert model_list(os.environ["BOT_MODEL"]) == ["openrouter/a:free", "openrouter/b:free"]
+    llms = OrgCastBot._llm_config_defaults()
+    assert llms["default"].model == "openrouter/a:free"
+    assert llms["default"].allowed_tries < _llm("openrouter/a:free").allowed_tries
+    assert model_list("") == [DEFAULT_MODEL]

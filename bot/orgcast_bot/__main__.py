@@ -7,9 +7,10 @@ import os
 import sys
 
 import dotenv
+import requests
 from forecasting_tools import MetaculusClient
 
-from .bot import OrgCastBot
+from .bot import OrgCastBot, is_free, model_list
 
 MODES = ("test", "tournament", "minibench")
 
@@ -33,6 +34,25 @@ def missing_settings() -> list[str]:
     if model.startswith("openrouter/") and not os.getenv("OPENROUTER_API_KEY"):
         missing.append("OPENROUTER_API_KEY")
     return missing
+
+
+def free_requests_left() -> int | None:
+    # OpenRouter caps free-model requests per UTC day, so a run with nothing left stops early
+    # instead of failing on every question.
+    models = model_list(os.getenv("BOT_MODEL"))
+    if not all(m.startswith("openrouter/") and is_free(m) for m in models):
+        return None
+    try:
+        response = requests.get(
+            "https://openrouter.ai/api/v1/key",
+            headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        return int(response.json()["data"]["free_model_daily_requests"]["remaining"])
+    except Exception as error:
+        logging.warning(f"Could not read the free request allowance: {error}")
+        return None
 
 
 async def forecast_all(bot: OrgCastBot, tournaments: list) -> tuple[list, list]:
@@ -64,6 +84,13 @@ def main() -> int:
     if missing:
         print(f"Missing settings: {', '.join(missing)}", file=sys.stderr)
         return 2
+
+    left = free_requests_left()
+    if left is not None:
+        print(f"Free model requests left today: {left}")
+        if left == 0:
+            print("Nothing forecast, because today's free requests are used up")
+            return 0
 
     bot = OrgCastBot(
         research_reports_per_question=1,

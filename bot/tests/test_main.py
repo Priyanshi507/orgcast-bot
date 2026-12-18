@@ -64,3 +64,35 @@ def test_quiet_run_prints_counts_only(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["orgcast_bot", "--mode", "tournament", "--quiet"])
     assert cli.main() == 1
     assert capsys.readouterr().out.strip() == "Forecast 1 questions, 1 failed, 0 tournaments unreachable"
+
+
+class FakeResponse:
+    def __init__(self, remaining):
+        self.remaining = remaining
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"data": {"free_model_daily_requests": {"used": 50, "limit": 50, "remaining": self.remaining}}}
+
+
+def test_run_stops_early_when_free_requests_are_used_up(monkeypatch, capsys):
+    monkeypatch.setenv("METACULUS_TOKEN", "token")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "key")
+    monkeypatch.setenv("BOT_MODEL", "openrouter/a:free,openrouter/b:free")
+    monkeypatch.setattr(cli.requests, "get", lambda *a, **k: FakeResponse(0))
+
+    async def must_not_run(bot, tournaments):
+        raise AssertionError("forecast with no free requests left")
+
+    monkeypatch.setattr(cli, "forecast_all", must_not_run)
+    monkeypatch.setattr("sys.argv", ["orgcast_bot", "--mode", "tournament", "--quiet"])
+    assert cli.main() == 0
+    assert "Free model requests left today: 0" in capsys.readouterr().out
+
+
+def test_paid_models_skip_the_free_allowance_check(monkeypatch):
+    monkeypatch.setenv("BOT_MODEL", "openrouter/z-ai/glm-5.3:free,openrouter/anthropic/claude-opus-5.5")
+    monkeypatch.setattr(cli.requests, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
+    assert cli.free_requests_left() is None

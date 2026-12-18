@@ -33,11 +33,18 @@ def is_free(model: str) -> bool:
     return model.endswith(":free")
 
 
-def _llm(model: str) -> GeneralLlm:
+def model_list(setting: str | None) -> list[str]:
+    # BOT_MODEL may name several models, comma separated: the first is the main one and the
+    # others take over when it is busy or failing.
+    return [m.strip() for m in (setting or "").split(",") if m.strip()] or [DEFAULT_MODEL]
+
+
+def _llm(model: str, alone: bool = True) -> GeneralLlm:
     # Current Claude models reject sampling parameters, so temperature is left unset.
-    # Free reasoning models can think for minutes, hence the long timeout, and their shared
-    # capacity is often rate-limited upstream, hence the extra tries.
-    tries = 6 if is_free(model) else 2
+    # Free reasoning models can think for minutes, hence the long timeout. Their shared capacity
+    # is often rate-limited upstream, so a free model on its own gets extra tries, while one with
+    # a backup hands over sooner.
+    tries = (6 if alone else 3) if is_free(model) else 2
     return GeneralLlm(model=model, temperature=None, timeout=600, allowed_tries=tries, max_tokens=32000)
 
 
@@ -71,14 +78,45 @@ class OrgCastBot(ForecastBot):
             self._gate = asyncio.Semaphore(1 if is_free(model) else 4)
         return self._gate
 
+    def _models(self) -> list:
+        if getattr(self, "_model_pool", None) is None:
+            main = self.get_llm("default", "llm")
+            backups = [m for m in model_list(os.getenv("BOT_MODEL"))[1:] if m != getattr(main, "model", None)]
+            self._model_pool = [main] + [_llm(m, alone=False) for m in backups]
+        return self._model_pool
+
+    def _next_turn(self) -> int:
+        self._turn = getattr(self, "_turn", -1) + 1
+        return self._turn
+
+    async def _invoke(self, prompt: str, models: list, start: int = 0) -> str:
+        errors = []
+        for step in range(len(models)):
+            llm = models[(start + step) % len(models)]
+            try:
+                async with self._call_gate():
+                    return await llm.invoke(prompt)
+            except Exception as error:
+                if len(models) == 1:
+                    raise
+                name = getattr(llm, "model", "model")
+                errors.append(f"{name}: {str(error)[:300]}")
+                logger.warning(f"{name} failed, handing over to the next model: {str(error)[:300]}")
+        raise RuntimeError("Every model failed. " + " | ".join(errors))
+
     @classmethod
     def _llm_config_defaults(cls) -> dict[str, str | GeneralLlm | None]:
-        model = os.getenv("BOT_MODEL") or DEFAULT_MODEL
+        models = model_list(os.getenv("BOT_MODEL"))
         if has_asknews():
             researcher: str | GeneralLlm = "asknews/news-summaries"
         else:
-            researcher = _llm(research_model(model))
-        return {"default": _llm(model), "researcher": researcher, "summarizer": None, "parser": None}
+            researcher = _llm(research_model(models[0]), alone=len(models) == 1)
+        return {
+            "default": _llm(models[0], alone=len(models) == 1),
+            "researcher": researcher,
+            "summarizer": None,
+            "parser": None,
+        }
 
     async def forecast_questions(self, questions, return_exceptions: bool = False):
         unsupported = (DateQuestion, ConditionalQuestion)
@@ -96,10 +134,9 @@ class OrgCastBot(ForecastBot):
                     researcher, question.question_text
                 )
             elif isinstance(researcher, GeneralLlm):
-                async with self._call_gate():
-                    research = await researcher.invoke(
-                        prompts.research(question, can_search(researcher.model))
-                    )
+                main = getattr(self.get_llm("default", "llm"), "model", None)
+                models = self._models() if researcher.model == main else [researcher]
+                research = await self._invoke(prompts.research(question, can_search(researcher.model)), models)
             else:
                 research = ""
             logger.info(f"Research for {question.page_url}:\n{research}")
@@ -107,9 +144,11 @@ class OrgCastBot(ForecastBot):
 
     async def _ask(self, prompt: str, parse):
         last_error: Exception | None = None
+        # Each sample starts on the next model in turn, so with several models set the samples
+        # of one question come from different vendors.
+        start = self._next_turn()
         for _ in range(self._parse_attempts):
-            async with self._call_gate():
-                text = await self.get_llm("default", "llm").invoke(prompt)
+            text = await self._invoke(prompt, self._models(), start)
             try:
                 return text, parse(text)
             except (ValueError, KeyError, TypeError) as error:
