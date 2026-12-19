@@ -3,9 +3,10 @@ name: Forecast tournament questions
 on:
   workflow_dispatch:
   schedule:
-    # Tournament questions stay open for 3 hours, so an hourly run catches each
-    # one at least twice even if GitHub delays a scheduled run.
-    - cron: "17 * * * *"
+    # Tournament questions stay open for 3 hours. GitHub often delays or drops scheduled
+    # runs (hourly runs here fired every 4 to 6 hours), so ask every 15 minutes; the
+    # concurrency group keeps it to one run at a time, and a run with nothing new is quick.
+    - cron: "7,22,37,52 * * * *"
 
 concurrency:
   group: ${{ github.workflow }}
