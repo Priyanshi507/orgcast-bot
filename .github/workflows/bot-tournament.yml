@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
   schedule:
     # Tournament questions stay open for 3 hours. GitHub often delays or drops scheduled
-    # runs (hourly runs here fired every 4 to 6 hours), so ask every 15 minutes; the
-    # concurrency group keeps it to one run at a time, and a run with nothing new is quick.
+    # runs here (hourly ones fired every 4 to 6 hours), so each run also keeps checking
+    # every 15 minutes for nearly 6 hours, and the concurrency group keeps one run at a time.
     - cron: "7,22,37,52 * * * *"
 
 concurrency:
@@ -20,7 +20,7 @@ jobs:
     # Nothing runs on the schedule until the repository variable BOT_ENABLED is "true".
     if: github.event_name == 'workflow_dispatch' || vars.BOT_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 355
     defaults:
       run:
         working-directory: bot
@@ -37,7 +37,14 @@ jobs:
       - run: uv sync --locked --no-dev
       # Quiet logs and no uploaded reports, because in a public repo both would show live
       # forecasts while the questions are still open. The reasoning is in the Metaculus comments.
-      - run: uv run --locked --no-dev python -m orgcast_bot --mode tournament --quiet
+      - name: Forecast new questions, then check again every 15 minutes
+        run: |
+          start=$(date +%s)
+          while :; do
+            uv run --locked --no-dev python -m orgcast_bot --mode tournament --quiet || echo "this check failed; trying again at the next one"
+            [ $(( $(date +%s) - start )) -gt $(( 320 * 60 )) ] && break
+            sleep 900
+          done
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
