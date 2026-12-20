@@ -47,6 +47,8 @@ forecast per question is allowed.
 |---|---|---|
 | `METACULUS_TOKEN` | yes | the bot account's token |
 | `OPENROUTER_API_KEY` | yes | runs the model calls (free models need no card) |
+| `GEMINI_API_KEY` | no | Google AI Studio key for `gemini/...` models, free tier |
+| `GROQ_API_KEY` | no | Groq key for `groq/...` models, free tier |
 | `ASKNEWS_API_KEY`, or `ASKNEWS_CLIENT_ID` and `ASKNEWS_SECRET` | no | news search; without them the bot searches through OpenRouter |
 | `BOT_MODEL` | no | default `openrouter/anthropic/claude-opus-5.5`; a comma-separated list adds backup models |
 | `BOT_RESEARCH_MODEL` | no | default `openrouter/anthropic/claude-sonnet-5.5:online`, or `BOT_MODEL` itself when that is a free model |
@@ -75,6 +77,12 @@ turn, so one question's samples come from different vendors. Before forecasting,
 free models reads how many free requests are left today and stops early at zero instead of
 failing every question. Each free model comes with its provider's own terms; NVIDIA's free
 endpoint, for example, logs requests, which here only ever hold public Metaculus questions.
+
+Google's and Groq's free tiers work as backups too, with `GEMINI_API_KEY` or
+`GROQ_API_KEY` saved, for example
+`gemini/gemini-3.5-flash,openrouter/z-ai/glm-5.3:free`. Both count their quota per model,
+separately from OpenRouter's, and Google may use free-tier prompts to improve its products,
+which is fine for public questions. A model whose key is not saved is left out of the list.
 
 A free model never falls back to the paid search model: without AskNews it researches from
 its own knowledge and is told not to invent recent news. AskNews gives registered Metaculus

@@ -29,14 +29,26 @@ DEFAULT_MODEL = "openrouter/anthropic/claude-opus-5.5"
 DEFAULT_RESEARCH_MODEL = "openrouter/anthropic/claude-sonnet-5.5:online"
 
 
+KEY_FOR = {"openrouter/": "OPENROUTER_API_KEY", "gemini/": "GEMINI_API_KEY", "groq/": "GROQ_API_KEY"}
+# Google and Groq keys are used on their free tiers, with no billing set up.
+FREE_TIER = ("gemini/", "groq/")
+
+
 def is_free(model: str) -> bool:
-    return model.endswith(":free")
+    return model.endswith(":free") or model.startswith(FREE_TIER)
+
+
+def key_name(model: str) -> str | None:
+    return next((var for prefix, var in KEY_FOR.items() if model.startswith(prefix)), None)
 
 
 def model_list(setting: str | None) -> list[str]:
     # BOT_MODEL may name several models, comma separated: the first is the main one and the
-    # others take over when it is busy or failing.
-    return [m.strip() for m in (setting or "").split(",") if m.strip()] or [DEFAULT_MODEL]
+    # others take over when it is busy or failing. A model whose key is not saved yet is left
+    # out, so a backup can be named before its key exists.
+    models = [m.strip() for m in (setting or "").split(",") if m.strip()] or [DEFAULT_MODEL]
+    ready = [m for m in models if not key_name(m) or os.getenv(key_name(m))]
+    return ready or models
 
 
 def _llm(model: str, alone: bool = True) -> GeneralLlm:

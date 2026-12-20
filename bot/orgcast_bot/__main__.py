@@ -10,7 +10,7 @@ import dotenv
 import requests
 from forecasting_tools import MetaculusClient
 
-from .bot import OrgCastBot, is_free, model_list
+from .bot import OrgCastBot, is_free, key_name, model_list
 
 MODES = ("test", "tournament", "minibench")
 
@@ -30,9 +30,8 @@ def targets(mode: str) -> list:
 
 def missing_settings() -> list[str]:
     missing = [] if os.getenv("METACULUS_TOKEN") else ["METACULUS_TOKEN"]
-    model = os.getenv("BOT_MODEL") or "openrouter/"
-    if model.startswith("openrouter/") and not os.getenv("OPENROUTER_API_KEY"):
-        missing.append("OPENROUTER_API_KEY")
+    models = model_list(os.getenv("BOT_MODEL"))
+    missing += sorted({key_name(m) for m in models if key_name(m) and not os.getenv(key_name(m))})
     return missing
 
 

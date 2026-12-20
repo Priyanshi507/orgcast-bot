@@ -188,3 +188,15 @@ def test_bot_model_can_list_backups(monkeypatch):
     assert llms["default"].model == "openrouter/a:free"
     assert llms["default"].allowed_tries < _llm("openrouter/a:free").allowed_tries
     assert model_list("") == [DEFAULT_MODEL]
+
+
+def test_backup_without_a_key_is_left_out(monkeypatch):
+    from orgcast_bot.bot import is_free, model_list
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    setting = "gemini/gemini-3.5-flash,openrouter/a:free"
+    assert model_list(setting) == ["openrouter/a:free"]
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    assert model_list(setting) == ["gemini/gemini-3.5-flash", "openrouter/a:free"]
+    assert is_free("gemini/gemini-3.5-flash") and is_free("groq/openai/gpt-oss-120b")
